@@ -1,10 +1,11 @@
 package il.mabat.demo;
 import android.app.*;import android.webkit.*;import android.os.*;import android.speech.tts.*;import java.util.*;import android.widget.*;
 public class Main extends Activity {
- WebView w; TextToSpeech t; boolean ready;
+ CaneLink link; WebView w; TextToSpeech t; boolean ready;
  public void onCreate(Bundle b){super.onCreate(b);w=new WebView(this);setContentView(w);w.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
  t=new TextToSpeech(this,s->{ready=s==0&&t.setLanguage(Locale.forLanguageTag("he-IL"))>=0;});
  w.getSettings().setJavaScriptEnabled(true);w.getSettings().setAllowFileAccess(false);w.getSettings().setMediaPlaybackRequiresUserGesture(false);
+ link=new CaneLink(w); w.addJavascriptInterface(link,"Cane");
  w.addJavascriptInterface(this,"AndroidVoice");
  w.setWebChromeClient(new WebChromeClient(){public void onPermissionRequest(PermissionRequest p){if(p.getOrigin().getHost().equals("localhost")&&checkSelfPermission("android.permission.CAMERA")==0)p.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});else p.deny();}});
  w.setWebViewClient(new WebViewClient(){public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
@@ -23,8 +24,8 @@ protected void onResume(){super.onResume();sm=(android.hardware.SensorManager)ge
 volatile long pulseEnd;
 @JavascriptInterface public void cancelPulse(){pulseEnd=0;Vibrator v=(Vibrator)getSystemService(VIBRATOR_SERVICE);if(v!=null)v.cancel();}
 @JavascriptInterface public void buzz(int level){if(level!=3&&SystemClock.elapsedRealtime()<pulseEnd)return;Vibrator v=(Vibrator)getSystemService(VIBRATOR_SERVICE);if(v!=null&&v.hasVibrator()){if(level==3){pulseEnd=SystemClock.elapsedRealtime()+1090;long[] times={0,210,80,210,80,210,80,220};int a=v.hasAmplitudeControl()?255:-1;v.vibrate(VibrationEffect.createWaveform(times,new int[]{0,a,0,a,0,a,0,a},-1));return;}int ms=level==2?260:115;v.vibrate(VibrationEffect.createOneShot(ms,v.hasAmplitudeControl()?(level==2?255:120):-1));}}
-protected void onPause(){cancelPulse();if(sm!=null)sm.unregisterListener(listener);w.evaluateJavascript("if(typeof halt==='function')halt()",null);t.stop();super.onPause();}
- protected void onDestroy(){t.shutdown();w.destroy();super.onDestroy();}
+protected void onPause(){link.stop();cancelPulse();if(sm!=null)sm.unregisterListener(listener);w.evaluateJavascript("if(typeof halt==='function')halt()",null);t.stop();super.onPause();}
+ protected void onDestroy(){link.close();t.shutdown();w.destroy();super.onDestroy();}
 volatile String api="";
 @JavascriptInterface public void config(){runOnUiThread(()->{
 EditText field=new EditText(this);field.setInputType(129);field.setHint("Gemini API key");field.setImportantForAutofill(8);

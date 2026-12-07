@@ -13,7 +13,7 @@ $dir="build/"+[guid]::NewGuid().ToString()
 New-Item -ItemType Directory -Path "$dir/classes","$dir/dex" | Out-Null
 Expand-Archive $RuntimeZip "$dir/assets"
 Copy-Item assets/* "$dir/assets"
-runTool javac -encoding UTF-8 -source 8 -target 8 -classpath $android -d "$dir/classes" Main.java
+runTool javac -encoding UTF-8 -source 8 -target 8 -classpath $android -d "$dir/classes" Main.java CaneLink.java
 runTool jar cf "$dir/app.jar" -C "$dir/classes" .
 runTool d8.bat --min-api 26 --lib $android --output "$dir/dex" "$dir/app.jar"
 runTool aapt package -f -M AndroidManifest.xml -I $android -A "$dir/assets" -F "$dir/base.apk"
