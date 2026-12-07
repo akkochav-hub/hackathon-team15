@@ -1,0 +1,276 @@
+<!doctype html><html lang=he dir=rtl><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>מבט</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:14px 18px;background:#081a28;color:#f4f9ff;font:18px/1.4 Arial;max-width:570px}header{display:flex;align-items:center;justify-content:space-between}h1{font-size:29px;margin:0}button,select,input{font:inherit;border:0;border-radius:16px;padding:14px;background:#203d55;color:white;min-height:50px}button{font-weight:bold}button:disabled{opacity:.55}#toggle{background:#62ebcb;color:#082b30}#toggle.on{background:#922f43;color:white}nav{display:grid;grid-template-columns:1fr 1.2fr;gap:10px;margin:13px 0}nav button{font-size:19px;min-height:66px;padding:9px}canvas{width:100%;height:40vh;object-fit:contain;background:#06131e;border-radius:20px;display:block}body:not(.live) canvas,.quiet canvas{display:none}#state,small,#travelText{color:#b8d0e3;font-size:15px}#state{margin:12px 0}#out{font-size:24px;color:#70efd3;margin:14px 0}#roomText:not(:empty){background:#143247;padding:14px;border-radius:16px;margin-bottom:14px}#panel{background:#112c40;border-radius:18px;padding:14px;margin-top:10px}#panel button,#panel select,#url{width:100%;margin:6px 0}label,summary{display:block;padding:10px 0}input[type=checkbox]{width:23px;height:23px;min-height:0;vertical-align:middle}summary{color:#8ef0dc}#intro{margin:7vh 0;color:#d2e5ef}body.live #intro{display:none}#status1{font-size:15px;color:#ffda97}#diag{font-size:15px}#out:empty{display:none}
+</style>
+<header><h1>מבט</h1><button id=settings aria-expanded=false aria-controls=panel>הגדרות</button></header>
+<section id=panel hidden>
+<label>מקור התמונה<select id=source><option value=local>מצלמת הטלפון</option><option value=esp>מצלמת Wi-Fi</option></select></label>
+<input id=url hidden dir=ltr aria-label="כתובת המצלמה" value="http://192.168.4.1/capture">
+<label><input type=checkbox id=manual> הדגמה בעמידה</label>
+<label><input type=checkbox id=quietMode> הסתרת תצוגת המצלמה</label>
+<button onclick="AndroidVoice.config()">הזנת מפתח Gemini</button><small>עם מפתח, בקשת סקירה שולחת תמונה אחת ל־Google. ללא מפתח הסקירה מקומית.</small>
+<details><summary>בדיקות ונתוני זיהוי</summary><button id=test>תמונת בדיקה</button><button id=voice>בדיקת קול ורטט</button><button onclick="AndroidVoice.buzz(3)">בדיקת רטט סכנה</button><div id=diag></div><div id=segState>מודל מדרגות בטעינה</div><div id=mot></div><small>גרסה 2.9</small></details>
+<button onclick="settings.click()">סיום</button></section>
+<div id=state>מצלמת הטלפון</div><div id=status1>מכין את הזיהוי…</div>
+<nav><button id=toggle disabled>הפעלה</button><button id=sceneBtn disabled>מה יש סביבי?</button></nav>
+<div id=intro>לחיצה על הפעלה מתחילה זיהוי מכשולים, מדרגות וכלי רכב עם קול ורטט.</div>
+<canvas id=c width=640 height=360></canvas><h2 id=out aria-live=off></h2><div id=travelText></div><div id=roomText></div>
+<button id=repeat hidden>השמעת ההתרעה שוב</button><p><small>הדגמה ניסיונית בלבד. שקט אינו מעיד על מעבר בטוח.</small></p>
+<script>window.onerror=(m,u,l)=>document.getElementById('status1').textContent='שגיאה '+l+' '+m</script><script src=tf.js></script><script src=coco.js></script><script>
+const $=id=>document.getElementById(id),ctx=c.getContext('2d')
+let lastBuzz=0,active='',fresh=0,watch,frameTime=-1,advance=0
+let running=false
+function labelState(){state.textContent=(running?'פעיל • ':'')+source.selectedOptions[0].text+(manual.checked?' • הדגמה בעמידה':'')}
+function display(on){running=on;document.body.classList.toggle('live',on);toggle.classList.toggle('on',on);toggle.textContent=on?'עצירה':'הפעלה';sceneBtn.disabled=!on;source.disabled=url.disabled=on;labelState();if(!on)document.getElementById('repeat').hidden=true}
+settings.onclick=()=>{panel.hidden=!panel.hidden;settings.setAttribute('aria-expanded',String(!panel.hidden));settings.textContent=panel.hidden?'הגדרות':'סגירה';window.scrollTo(0,0)}
+source.onchange=()=>{url.hidden=source.value!=='esp';labelState()}
+manual.onchange=labelState
+quietMode.onchange=()=>document.body.classList.toggle('quiet',quietMode.checked)
+toggle.onclick=()=>{if(!panel.hidden)settings.click();if(running){halt();say('נעצר')}else run(source.value,url.value.trim())}
+setInterval(()=>{document.getElementById('repeat').hidden=!(running&&active&&Date.now()-fresh<3000)},250)
+
+document.getElementById('repeat').onclick=()=>say(active&&Date.now()-fresh<3000?active:'אין התרעה עדכנית')
+function lost(){halt();status1.textContent='העיבוד נעצר • הפעילו שוב';AndroidVoice.buzz(2);say('העיבוד נעצר. הפעילו מחדש')}
+function arm(){clearTimeout(watch);watch=setTimeout(lost,7000)}
+let hits=0,miss=0,level=0,pending=0;let model,seq=0,stream,last='',stamp=0
+const words={"person":"אדם","bicycle":"אופניים","car":"מכונית","motorcycle":"אופנוע","airplane":"מטוס","bus":"אוטובוס","train":"רכבת","truck":"משאית","boat":"סירה","traffic light":"רמזור","fire hydrant":"ברז כיבוי","stop sign":"תמרור עצור","parking meter":"מדחן","bench":"ספסל","bird":"ציפור","cat":"חתול","dog":"כלב","horse":"סוס","sheep":"כבשה","cow":"פרה","elephant":"פיל","bear":"דוב","zebra":"זברה","giraffe":"ג׳ירפה","backpack":"תיק גב","umbrella":"מטרייה","handbag":"תיק יד","tie":"עניבה","suitcase":"מזוודה","frisbee":"צלחת מעופפת","skis":"מגלשיים","snowboard":"סנובורד","sports ball":"כדור","kite":"עפיפון","baseball bat":"מחבט בייסבול","baseball glove":"כפפת בייסבול","skateboard":"סקייטבורד","surfboard":"גלשן","tennis racket":"מחבט טניס","bottle":"בקבוק","wine glass":"כוס יין","cup":"כוס","fork":"מזלג","knife":"סכין","spoon":"כף","bowl":"קערה","banana":"בננה","apple":"תפוח","sandwich":"כריך","orange":"תפוז","broccoli":"ברוקולי","carrot":"גזר","hot dog":"נקניקייה","pizza":"פיצה","donut":"סופגנייה","cake":"עוגה","chair":"כיסא","couch":"ספה","potted plant":"עציץ","bed":"מיטה","dining table":"שולחן","toilet":"אסלה","tv":"מסך","laptop":"מחשב נייד","mouse":"עכבר מחשב","remote":"שלט","keyboard":"מקלדת","cell phone":"טלפון","microwave":"מיקרוגל","oven":"תנור","toaster":"מצנם","sink":"כיור","refrigerator":"מקרר","book":"ספר","clock":"שעון","vase":"אגרטל","scissors":"מספריים","teddy bear":"דובי","hair drier":"מייבש שיער","toothbrush":"מברשת שיניים"}
+function describe(d,r){
+const [x,,w]=d.bbox,p=(x+w/2)/640
+const dir=x<=224&&x+w>=416||Math.abs(p-.5)<=.085?'ישר לפניך':p<.30?'לפניך משמאל':p<.5?'לפניך, מעט משמאל':p>.70?'לפניך מימין':'לפניך, מעט מימין'
+let name=d.score>=.63&&words[d.class];return name?(r===2?'זהירות, ':'שים לב, יש ')+name+' '+dir:'זהירות, ייתכן שיש מכשול '+dir
+}
+function say(s){AndroidVoice.speak(s)}
+voice.onclick=()=>{AndroidVoice.buzz(1);say('כיסא לפניך, מעט מימין')}
+let historyBox=[],until=0
+function track(d,t,H){
+if(!d){historyBox=[];until=0;return ''}
+let [x,y,w,h]=d.bbox,p={x:x+w/2,y:y+h/2,w,h,t,k:d.class,H},q=historyBox.at(-1)
+if(!q||p.H!==q.H||q.k!==p.k||t-q.t>950||Math.abs(q.x-p.x)>.38*Math.min(w,q.w)||Math.abs(q.y-p.y)>.38*Math.min(h,q.h)||Math.max(w/q.w,q.w/w,h/q.h,q.h/h)>1.4){historyBox=[];until=0}
+historyBox.push(p);historyBox=historyBox.filter(a=>t-a.t<=2100)
+let a=historyBox[0],n=historyBox.length
+if(n<4||t-a.t<480)return 'אוסף נתונים'
+let inc=0,dec=0
+for(let i=1;i<n;i++){let b=historyBox[i-1],c=historyBox[i],r=c.w*c.h/(b.w*b.h);if(r>1.025)inc++;if(r<.975)dec++}
+let up=w/a.w>1.18&&h/a.h>1.18&&inc>=(n-1)*.55&&dec<=1
+if(up)until=t+900
+if(w/a.w<.85&&h/a.h<.85&&dec>=(n-1)*.55){until=0;return 'מתרחק כנראה'}
+return t<until?'התקרבות אפשרית':'ללא שינוי ברור'
+}
+
+const mini=document.createElement('canvas');mini.width=96;mini.height=72
+const mc=mini.getContext('2d',{willReadFrequently:true})
+let fastTimer,streak=0,early=0,seenAt=0,fastAt=0,prevFrame=-1
+function contour(data){
+function lum(x,y){let i=(y*96+x)*4;return (data[i]+2*data[i+1]+data[i+2])/4}
+let best=0
+for(let y=35;y<=57;y+=2){
+let run=0
+for(let x=23;x<=73;x++){
+let diff=lum(x,y+2)-lum(x,y-2)
+if(Math.abs(diff)<36){run=0;continue}
+run++
+if(run<15)continue
+let left=x-run+1
+if(left>52||x<44)continue
+let sides=0
+for(let j=y+3;j<Math.min(71,y+19);j++){
+let mid=lum(Math.round((x+left)/2),j)
+if(Math.abs(mid-lum(Math.max(0,left-5),j))>32&&Math.abs(mid-lum(Math.min(95,x+5),j))>32)sides++
+}
+best=Math.max(best,sides)
+}}
+return best>=8
+}
+function scan(im){
+mc.drawImage(im,0,0,96,72)
+let yes=contour(mc.getImageData(0,0,96,72).data),now=Date.now()
+streak=yes?streak+1:0;if(yes)edgeClear=0;else if(!edgeClear)edgeClear=now;else if(now-edgeClear>1800)fastAt=0
+if(streak>=3&&!fastAt&&now-seenAt>1100&&now-stamp>1800){
+fastAt=early=now;out.textContent='חשד חזותי בלבד'
+}}
+
+
+let scene=[],sceneAt=0,memory=[],edgeClear=0,urgentAt=0
+let spokenIds=[],gone=0
+function decide(items,pace,now,once=false){
+ active='';memory=memory.filter(m=>now-m.t<6500)
+ let used=new Set(),path=[]
+ for(let d of items){
+ let [x,y,w,h]=d.bbox,X=x+w/2,size=Math.sqrt(w*h),offset=Math.abs(X-320)
+ let m=memory.filter(z=>!used.has(z)&&z.k===d.class&&Math.abs(X-z.x)<165&&Math.abs(Math.log(size/z.size))<.72).sort((a,b)=>Math.abs(a.x-X)-Math.abs(b.x-X))[0]
+ if(!m){m={k:d.class,s:[],said:0,buzz:0};memory.push(m)}
+ used.add(m);if(now-m.t>850)m.s=[]
+ m.x=X;m.t=now;m.size=size;m.s.push({offset,size,t:now});m.s=m.s.filter(p=>now-p.t<1250)
+ let first=m.s[0],dt=now-first.t,rate=dt>=260&&m.s.length>=3?Math.log(size/first.size)*1000/dt:0
+ let leaving=offset>99&&offset-first.offset>38&&dt>120&&rate<.22
+ if(!d.zone||leaving||rate<-.36)continue
+ let known=d.score>=(vehicles.includes(d.class)?.56:.63)&&words[d.class],near=d.zone===2,critical=near&&(rate>.43||w>345&&d.bottom>.93)
+ if(!once&&(!pace||(!near&&!known)||(!known&&m.s.length<3)||(!near&&m.s.length<2&&pace<2)))continue
+ path.push({m,known,near,critical,X,rate,d})
+ }
+ path.sort((a,b)=>Number(b.critical)-Number(a.critical)||Number(b.near)-Number(a.near)||Math.abs(a.X-320)-Math.abs(b.X-320))
+ if(spokenIds.length){
+ if(!path.some(p=>spokenIds.includes(p.m))){if(!gone)gone=now;if(now-gone>=220||!pace){say('');spokenIds=[]}}else gone=0
+ }
+ if(!path.length){out.textContent=pace?'אין התרעה כרגע':'התרעות הליכה מושהות';mot.textContent='שקט אינו אישור למעבר';return}
+ let p=path[0],group=path.filter(q=>Math.abs(q.d.bottom-p.d.bottom)<.24&&Math.abs(q.X-p.X)<295)
+ let names=[...new Set(group.map(q=>q.known).filter(Boolean))].slice(0,3)
+ let noun=names.length>1?names.slice(0,-1).join(', ')+' ו'+names.at(-1):names[0]||'מכשול אפשרי'
+ if(!p.known&&p.near)noun='מכשול אפשרי'
+ let dir=group.length>1?'בדרך':p.X<255?'קצת משמאל':p.X>385?'קצת מימין':'ישר לפניך'
+ let msg=p.critical?'זהירות, '+(p.known||'מכשול')+' לפניך':p.near||p.rate>.32||pace===2?'זהירות, '+noun+' '+dir:'שים לב, יש לך '+noun+' '+dir
+ active=msg;fresh=now;out.textContent=msg;mot.textContent=p.near?'חסימה גדולה בתמונה':'מעקב אחרי המסלול'
+ if(!once&&p.near&&p.m.buzz<(p.critical?2:1)&&now-lastBuzz>(p.critical?650:3200)){
+ AndroidVoice.buzz(p.critical?2:1);lastBuzz=now;for(let q of group)q.m.buzz=p.critical?2:1}
+ let repeat=group.some(q=>q.m.said&&now-q.m.said<24000)
+ if(once||!repeat&&(p.critical||now-stamp>(p.near?1500:3400))){
+ say(msg);stamp=urgentAt=now;spokenIds=group.map(q=>q.m);gone=0
+ for(let q of group)q.m.said=now
+ }else if(repeat){let prev=Math.max(...group.map(q=>q.m.said));for(let q of group)q.m.said=prev}
+}
+function summary(a){
+let list=[],used=new Set()
+for(const d of a){if(d.score<.62||!words[d.class])continue
+let x=d.bbox[0]+d.bbox[2]/2,dir=x<220?'משמאל':x>420?'מימין':'לפניך'
+if(used.has(dir))continue
+used.add(dir);list.push(dir+' '+words[d.class]);if(list.length===3)break}
+return list.length?'אני מזהה '+list.join(', '):'לא הצלחתי לזהות פריטים בבירור'
+}
+const segNames={0:'קיר',11:'מדרכה',14:'דלת',53:'מדרגות',96:'מדרגות נעות',121:'מדרגה',20:'מכונית',80:'אוטובוס',83:'משאית',102:'מסחרית',136:'רמזור'}
+let low=false,crop=0,full=[],fullTime=0;let segReady=false,segBusy=false,lastSteps=0,segAt=0,segBoxes=[],segStart=0
+const sw=new Worker('seg.js'),tiny=document.createElement('canvas');tiny.width=tiny.height=320
+sw.onerror=()=>{status1.textContent=segState.textContent='מודל המדרגות לא נטען';segReady=false}
+sw.onmessage=({data:r})=>{
+segBusy=false
+if(r.error){status1.textContent=segState.textContent='תקלה בזיהוי מדרגות '+r.error;segReady=false;return}
+segReady=true;segState.textContent='זיהוי מבנים פעיל'
+if(r.seq!==seq||!r.boxes)return
+segAt=Date.now();let valid=segAt-segStart<1750
+if(!crop){full=valid?r.boxes:[];fullTime=segAt;segBoxes=full}
+else{let local=valid?r.boxes.filter(b=>[53,96,121].includes(b.k)):[]
+segBoxes=local.concat(segAt-fullTime<1300?full.filter(b=>![53,96,121].includes(b.k)):[])}
+
+segState.textContent=segBoxes.length?'זיהוי מבנים • '+(segAt-segStart)+' מ״ש':'זיהוי מבנים פעיל • '+(segAt-segStart)+' מ״ש'
+}
+sw.postMessage({})
+function lines(p){
+let best=[]
+for(let sl=-.21;sl<.22;sl+=.035){
+let peaks=[]
+for(let y=81;y<182;y++){
+let count=0
+for(let x=72;x<=120;x+=2){
+let i=(Math.round(y+(x-96)*sl)*192+x)*4
+if(p[i-767]-p[i+1]>18||p[i-1535]-p[i+1]>28)count++
+}
+if(count>=17&&(!peaks.length||y-peaks.at(-1)>2))peaks.push(y)
+}
+for(let i=0;i<=peaks.length-4;i++){
+for(let n=4;n<=6;n++){let row=peaks.slice(i,i+n),g=row.slice(1).map((v,j)=>v-row[j])
+if(row.at(-1)>124&&row.at(-1)-row[0]>=19&&g.at(-1)>=1.35*g[0]&&g.every((v,j)=>!j||v>=g[j-1]*.66&&v<=g[j-1]*2.5)&&row.length>best.length)best=row
+}}}
+return best
+}
+
+
+const grid=document.createElement('canvas');grid.width=grid.height=192
+const gridCtx=grid.getContext('2d',{willReadFrequently:true})
+let recent=[],held=null,heldAt=0
+function stepVote(im){
+gridCtx.drawImage(im,0,0,192,192)
+let y=lines(gridCtx.getImageData(0,0,192,192).data),now=Date.now()
+recent=recent.filter(a=>now-a.t<650).slice(-3)
+recent.push({t:now,y})
+if(y.length&&recent.filter(a=>a.y.length&&Math.abs(a.y[0]-y[0])<22).length>=3){
+held={k:53,left:.32,right:.68,mid:.04,top:y[0]/192,bottom:y.at(-1)/192,pattern:true};heldAt=now
+}}
+function currentStair(now){
+let q=now-segAt<1250&&segBoxes.find(b=>[53,96,121].includes(b.k)&&b.mid>.003&&b.bottom>.47)
+if(q){held=q;heldAt=segAt;return q}
+return now-heldAt<650?held:null
+}
+function segment(im){
+stepVote(im)
+if(!segReady||segBusy)return
+let g=tiny.getContext('2d',{willReadFrequently:true});crop=low?.35:0;low=!low;g.drawImage(im,0,im.height*crop,im.width,im.height*(1-crop),0,0,320,320);let p=g.getImageData(0,0,320,320).data
+segBusy=true;segStart=Date.now();sw.postMessage({p,size:320,seq,crop},[p.buffer])
+}
+let dangerUntil=0,nextPulse=0,previousEdge=null,lastDanger=0
+function clearDanger(){
+if(dangerUntil)AndroidVoice.cancelPulse()
+dangerUntil=nextPulse=lastDanger=0;previousEdge=null
+}
+function groundPulse(q,pace,t){
+if(!pace||!q){if(dangerUntil){AndroidVoice.cancelPulse();dangerUntil=0}
+if(!pace||t-lastDanger>1800)previousEdge=null
+return false}
+let prev=previousEdge,approach=prev&&prev.k===q.k&&!!prev.pattern===!!q.pattern&&t-prev.time<1800&&q.bottom-prev.edge>.055
+if(!prev||t-prev.time>850||prev.k!==q.k)previousEdge={k:q.k,time:t,edge:q.bottom,pattern:q.pattern}
+let near=q.bottom>=.80||q.bottom>=.70&&approach
+if(!near){if(dangerUntil&&q.bottom<.73){AndroidVoice.cancelPulse();dangerUntil=0}return false}
+lastDanger=t
+if(t>=nextPulse){
+AndroidVoice.buzz(3);dangerUntil=t+1090;nextPulse=t+3100;lastBuzz=t
+}
+mot.textContent='סכנת מעידה אפשרית • רטט חזק בפולסים'
+return true
+}
+
+function showSegments(tn,pace,a){
+let boxes=tn-segAt<1250?segBoxes.slice():[],q=currentStair(tn);if(q&&!boxes.includes(q))boxes.push(q);let names=boxes.map(q=>q.pattern?'חשד לדפוס מדרגות':segNames[q.k])
+travelText.textContent=[...new Set([...names,...travel(a).split(' • ')])].filter(Boolean).join(' • ')
+for(let q of boxes.filter(b=>[53,96,121,14].includes(b.k))){
+let x=q.left*c.width,y=q.top*c.height;ctx.strokeStyle='#fabe44';ctx.lineWidth=4;ctx.strokeRect(x,y,(q.right-q.left)*c.width,(q.bottom-q.top)*c.height);ctx.font='bold 26px Arial';ctx.fillStyle='#ffdc87';ctx.textAlign='left';ctx.fillText(q.pattern?'מדרגות?':segNames[q.k],x,Math.max(28,y-4))
+}
+groundPulse(q,pace,tn);if(q&&pace&&tn-lastSteps>10000&&tn-urgentAt>1300){
+lastSteps=urgentAt=stamp=tn;active='שים לב, ייתכן שיש '+(q.k===121?'מדרגה':segNames[q.k])+' לפניך';fresh=tn;out.textContent=active;say(active)
+}
+}
+const vehicles=['car','truck','bus','train','motorcycle','bicycle','boat','traffic light','stop sign']
+function travel(a){return [...new Set(a.filter(d=>vehicles.includes(d.class)&&d.score>=.56).map(d=>words[d.class]))].join(' • ')}
+
+let specific=false;let configuredKey=false,job=0,busy=false,shot=document.createElement('canvas')
+function configured(ok){configuredKey=ok;roomText.textContent=ok?'המפתח הוזן. האימות יתבצע בסקירה הראשונה.':'סקירה מקומית בלבד'}
+function roomDone(id,text,error){
+if(id!==job)return;busy=false
+if(error&&specific){roomText.textContent=error+' • אין תוצאה לבדיקה';say('בדיקת התמונה נכשלה');return}if(error)text='סקירה מקומית. '+(Date.now()-sceneAt<2500?summary(scene):'אין תמונה עדכנית')
+if(error==='HTTP 503')error='Gemini אינו זמין כרגע (503)';roomText.textContent=(error?error+' • ':'Gemini • ')+text
+if(Date.now()-urgentAt>2000)say(specific?'לפי הצילום, '+text:text)
+}
+sceneBtn.onclick=()=>inspect(false);function inspect(detail){
+if(busy)return;specific=detail;if(detail&&!configuredKey){roomText.textContent="הזן מפתח Gemini לבדיקה מפורטת";say(roomText.textContent);return}
+if(Date.now()-sceneAt>2500||!shot.width){roomText.textContent='הפעל מצלמה תחילה';say('הפעל מצלמה תחילה');return}
+if(!configuredKey){roomDone(++job,'','אין מפתח');return}
+busy=true;let ticket=job+1;setTimeout(()=>{if(busy&&ticket===job)roomText.textContent='עדיין ממתין ל־Gemini… אין צורך ללחוץ שוב'},3500);roomText.textContent='מתאר את הסביבה…';AndroidVoice.room(shot.toDataURL('image/jpeg',.82).split(',')[1],++job,detail)
+}
+
+function halt(){display(false);clearDanger();low=false;full=[];segBoxes=[];segAt=lastSteps=0;travelText.textContent='';job++;busy=false;roomText.textContent="";spokenIds=[];gone=0;lastBuzz=0;sceneAt=edgeClear=urgentAt=0;memory=[];clearInterval(fastTimer);streak=early=seenAt=fastAt=0;prevFrame=-1;track(null);clearTimeout(watch);active='';frameTime=-1;advance=0;hits=miss=level=pending=0;stamp=0;seq++;document.querySelectorAll('video').forEach(x=>x.remove());stream?.getTracks().forEach(t=>t.stop());last='';AndroidVoice.speak('');mot.textContent='מצב התרעות';status1.textContent='נעצר';out.textContent='';ctx.clearRect(0,0,c.width,c.height)}
+
+async function run(mode,src){halt();let n=seq;if(!model){status1.textContent='המתינו לטעינת המודל';return}
+display(true);status1.textContent='';out.textContent='מפעיל מצלמה…';try{if(mode==='esp')arm();let v;if(mode==='local'){v=document.createElement('video');document.body.append(v);v.style.cssText='position:fixed;width:1px;height:1px;opacity:0';v.muted=true;v.playsInline=true;let s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});if(n!==seq){s.getTracks().forEach(t=>t.stop());return}v.srcObject=stream=s;await v.play();if(n!==seq)return;arm();fastTimer=setInterval(()=>{if(n===seq&&v.readyState>=2&&prevFrame!==v.currentTime){prevFrame=v.currentTime;scan(v)}},85)}
+do{let im=v||new Image();if(!v){if(mode==='esp')im.crossOrigin='anonymous';im.src=mode==='esp'?src+'?t='+Date.now():src;await Promise.race([im.decode(),new Promise((_,rej)=>setTimeout(rej,5000))])}
+if(n!==seq)return;if(v){if(v.currentTime===frameTime&&Date.now()-advance<4500){await new Promise(r=>setTimeout(r,12));continue}if(v.currentTime!==frameTime){frameTime=v.currentTime;advance=Date.now()}else if(Date.now()-advance>4500){lost();return}}let w=im.videoWidth||im.naturalWidth,h=im.videoHeight||im.naturalHeight;c.width=640;c.height=640*h/w;ctx.drawImage(im,0,0,640,c.height)
+if(mode==='esp')scan(im);let begin=performance.now();let a=await model.detect(c,20,.38);if(n!==seq)return
+
+shot.width=c.width;shot.height=c.height;shot.getContext("2d").drawImage(c,0,0);segment(shot);if(mode==="once"){for(let i=0;i<40&&segBusy;i++)await new Promise(r=>setTimeout(r,50));if(n!==seq)return}const H=c.height
+ctx.beginPath();ctx.moveTo(256,.45*H);ctx.lineTo(384,.45*H);ctx.lineTo(512,H);ctx.lineTo(128,H);ctx.closePath();ctx.fillStyle='#39cfff22';ctx.fill();ctx.strokeStyle='#70dfff';ctx.lineWidth=3;ctx.stroke()
+if(mode!=='once')arm();active='';scene=a;sceneAt=Date.now();let pace=mode==='once'||manual.checked?1:AndroidVoice.pace()
+for(let d of a){
+let [x,y,w,h]=d.bbox,b=Math.min(1,(y+h)/H),half=64+128*(b-.45)/.55
+let overlap=Math.min(x+w,320+half)-Math.max(x,320-half)
+let vehicle=vehicles.slice(0,6).includes(d.class);let l=b>=(vehicle?.48:pace===2?.52:.60)&&overlap>=Math.min(w*.4,75)&&w>=62&&h/H>=.18?(b>=.84&&w>=155&&h/H>=.36&&x<365&&x+w>275?2:1):0
+d.zone=l;d.bottom=b
+ctx.strokeStyle=l===2?'#ff5959':l?'#ffc550':'#81919e';ctx.strokeRect(x,y,w,h)
+}
+diag.textContent='זיהויים • '+a.length+' • עיבוד מודל '+Math.round(performance.now()-begin)+' מ״ש'
+
+
+diag.textContent+=' • '+(manual.checked?'הדגמה':pace===2?'תנועה חזקה':pace?'תנועה':'עמידה')
+let stairNow=currentStair(Date.now());if(stairNow&&!a.some(d=>d.zone===2&&(vehicles.includes(d.class)||d.class==='person'))){out.textContent='חשד למדרגות לפניך';mot.textContent='זיהוי מבנים'}else if(performance.now()-begin<1200||mode==='once')decide(a,pace,Date.now(),mode==='once')
+else{active='';out.textContent='עיבוד איטי • תמונה ישנה'}
+showSegments(Date.now(),pace,a)
+await new Promise(r=>setTimeout(r,12))
+}while(n===seq&&mode!=='once')}catch(e){if(n===seq){halt();if(mode!=='once'){AndroidVoice.buzz(2);say('אין תמונה מהמצלמה')};status1.textContent='הקלט נכשל. בדקו כתובת, הרשאות מצלמה ו־CORS';console.error(e)}}}
+test.onclick=()=>{settings.click();run('once','test.jpg')}
+let seconds=0;const timer=setInterval(()=>{status1.textContent='מכין את הזיהוי • '+(++seconds)+' שניות';if(seconds>=30){clearInterval(timer);status1.textContent='הטעינה מתעכבת • נסה לפתוח מחדש'}},1000);cocoSsd.load({modelUrl:new URL('model.json',location.href).href}).then(m=>{clearInterval(timer);model=m;toggle.disabled=false;status1.textContent='';say('מוכן לזיהוי')}).catch(e=>{clearInterval(timer);status1.textContent='שגיאת טעינה '+e.message;console.error(e)})
+</script></html>
