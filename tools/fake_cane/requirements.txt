@@ -1,1 +1,2 @@
-websockets>=12
+# fake_cane.py and fake_camera.py use only the Python standard library.
+# Nothing to install.
