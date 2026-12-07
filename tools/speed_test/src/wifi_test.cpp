@@ -1,4 +1,4 @@
-// בדיקת WiFi: ה־ESP32 מתחבר לנקודה החמה, פותח WebSocket בפורט 81,
+// בדיקת WiFi: ה־ESP32 פותח רשת משלו (או מתחבר לנקודה חמה), פותח WebSocket בפורט 81,
 // ושולח "תמונות" בגודל FRAME_BYTES ללקוח שמתחבר.
 #include <Arduino.h>
 #include <WiFi.h>
@@ -25,12 +25,19 @@ static void onEvent(uint8_t num, WStype_t type, uint8_t*, size_t) {
 void setup() {
   Serial.begin(115200);
   for (size_t i = 0; i < FRAME_BYTES; i++) frame[i] = random(256);
+#if WIFI_AP_MODE
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_SSID, AP_PASS);
+  String ip = WiFi.softAPIP().toString();
+  Serial.printf("WiFi: %s / %s\n", AP_SSID, AP_PASS);
+#else
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("connecting");
   while (WiFi.status() != WL_CONNECTED) { delay(300); Serial.print("."); }
-  Serial.printf("\nIP: %s\nrun: python receiver_wifi.py %s\n",
-                WiFi.localIP().toString().c_str(), WiFi.localIP().toString().c_str());
+  String ip = WiFi.localIP().toString();
+#endif
+  Serial.printf("\nIP: %s\nrun: python receiver_wifi.py %s\n", ip.c_str(), ip.c_str());
   ws.begin();
   ws.onEvent(onEvent);
 }
