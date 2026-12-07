@@ -243,3 +243,6 @@ vision/runs/
 # Secrets
 secrets.h
 *.secret
+
+# App: Google Maps key stays local
+tools/nav_prototype/config.js
