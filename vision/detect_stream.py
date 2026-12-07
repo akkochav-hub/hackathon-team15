@@ -10,6 +10,7 @@
     python detect_stream.py --source 0                        # מצלמת הרשת של המחשב
     python detect_stream.py --source ../tools/fake_cane/samples   # תיקיית תמונות
     python detect_stream.py --model models/best.pt --speak    # מודל שאימנו + הקראה בקול
+    python detect_stream.py --world "stairs,hole,curb"        # + YOLO-World לדברים שהמודל הרגיל לא מכיר
 
 מקשים בחלון: q ליציאה.
 """
@@ -32,9 +33,14 @@ LABELS_HE = {
     "stop sign": "תמרור", "dog": "כלב",
     "stairs": "מדרגות", "upstair": "מדרגות עולות", "downstair": "מדרגות יורדות",
     "hole": "בור", "pole": "עמוד", "fence": "גדר", "bump": "במפר",
+    # שמות נפוצים ל־YOLO-World (מה שכותבים ב־--world)
+    "staircase": "מדרגות", "downstairs": "מדרגות יורדות", "pothole": "בור",
+    "curb": "שפת מדרכה", "step": "מדרגה", "door": "דלת", "wall": "קיר",
+    "trash can": "פח", "tree branch": "ענף", "sign": "שלט",
 }
 # כמה דחוף: מספר נמוך = חשוב יותר
-PRIORITY = {"downstair": 0, "hole": 0, "stairs": 1, "upstair": 1,
+PRIORITY = {"downstair": 0, "downstairs": 0, "hole": 0, "pothole": 0, "curb": 0.5,
+            "stairs": 1, "staircase": 1, "step": 1, "upstair": 1, "tree branch": 1.5,
             "car": 2, "bus": 2, "truck": 2, "motorcycle": 2, "bicycle": 2,
             "person": 3}
 DEFAULT_PRIORITY = 4
@@ -135,6 +141,9 @@ def main():
     ap = argparse.ArgumentParser(description="זיהוי מכשולים מהמצלמה של המקל")
     ap.add_argument("--source", default="http://192.168.4.1/stream")
     ap.add_argument("--model", default="yolov8n.pt", help="מודל מוכן, או best.pt שאימנו")
+    ap.add_argument("--world", default="",
+                    help='מודל נוסף, YOLO-World, שמזהה מה שכותבים לו. למשל: "stairs,hole,curb"')
+    ap.add_argument("--world-model", default="yolov8s-worldv2.pt")
     ap.add_argument("--conf", type=float, default=0.4)
     ap.add_argument("--every", type=float, default=0.5, help="כל כמה שניות לזהות")
     ap.add_argument("--speak", action="store_true", help="להקריא בקול (pyttsx3)")
@@ -142,7 +151,12 @@ def main():
     args = ap.parse_args()
 
     from ultralytics import YOLO
-    model = YOLO(args.model)
+    models = [YOLO(args.model)]
+    if args.world:
+        from ultralytics import YOLOWorld
+        world = YOLOWorld(args.world_model)
+        world.set_classes([c.strip() for c in args.world.split(",") if c.strip()])
+        models.append(world)
     announcer = Announcer(speak=args.speak)
     is_folder = pathlib.Path(args.source).is_dir()
     last_run = 0.0
@@ -155,9 +169,13 @@ def main():
 
         h, w = img.shape[:2]
         t0 = time.monotonic()
-        result = model(img, conf=args.conf, verbose=False)[0]
+        detections, boxes = [], []
+        for model in models:            # כמה מודלים על אותה תמונה, ומאחדים את התוצאות
+            result = model(img, conf=args.conf, verbose=False)[0]
+            d, b = analyze(result, w, h, args.conf)
+            detections += d
+            boxes += b
         ms = (time.monotonic() - t0) * 1000
-        detections, boxes = analyze(result, w, h, args.conf)
         said = announcer.consider(detections)
         print(f"{name}: {len(detections)} עצמים, {ms:.0f}ms" + (f" -> {said}" if said else ""))
 
