@@ -46,6 +46,14 @@ PRIORITY = {"downstair": 0, "downstairs": 0, "hole": 0, "pothole": 0, "curb": 0.
 DEFAULT_PRIORITY = 4
 REPEAT_SECONDS = 4      # לא לחזור על אותה הודעה לפני כן
 
+# סוג העצם קובע את ניסוח ההוראה
+DROPS = {"downstair", "downstairs", "hole", "pothole", "curb"}
+STAIRS_UP = {"stairs", "staircase", "upstair", "step"}
+VEHICLES = {"car", "bus", "truck", "motorcycle", "bicycle"}
+
+# נתיב ההליכה: הרצועה האמצעית של התמונה (שבר מהרוחב)
+PATH_LEFT, PATH_RIGHT = 0.3, 0.7
+
 
 def direction(cx, width):
     if cx < width / 3:
@@ -53,6 +61,36 @@ def direction(cx, width):
     if cx > 2 * width / 3:
         return "מימין"
     return "לפניך"
+
+
+def in_path(x1, x2, width):
+    """האם העצם חוסם את נתיב ההליכה (חופף לרצועה האמצעית)."""
+    return x2 > PATH_LEFT * width and x1 < PATH_RIGHT * width
+
+
+def instruction(label, name, x1, x2, width, close, on_path=True):
+    """הופך זיהוי להוראה קצרה שאפשר לפעול לפיה."""
+    if not on_path and label not in VEHICLES:      # מוצג רק עם --all
+        return f"{name} {direction((x1 + x2) / 2, width)}"
+    if label in DROPS:
+        return f"עצור. {name} לפניך" if close else f"{name} לפניך, האט"
+    if label in STAIRS_UP:
+        return f"{name} לפניך"
+    if label in VEHICLES:
+        return f"זהירות, {name} {direction((x1 + x2) / 2, width)}"
+    # מכשול רגיל או אדם: לאן לסטות
+    if close:
+        return f"עצור. {name} לפניך"
+    side = "ימינה" if (x1 + x2) / 2 < width / 2 else "שמאלה"
+    return f"{name} לפניך, סטה {side}"
+
+
+def is_blurry(img, threshold):
+    """תמונה מטושטשת (המקל זז מהר): לא שווה לזהות בה."""
+    if threshold <= 0:
+        return False
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return cv2.Laplacian(gray, cv2.CV_64F).var() < threshold
 
 
 def is_close(box, height):
@@ -118,8 +156,8 @@ def frames_from(source):
         yield f"frame {n}", img
 
 
-def analyze(result, width, height, min_conf):
-    """הופך תוצאת YOLO לרשימת הודעות."""
+def analyze(result, width, height, min_conf, path_only=True):
+    """הופך תוצאת YOLO לרשימת הוראות. path_only: להתעלם ממה שלא בנתיב ההליכה."""
     out, boxes = [], []
     names = result.names
     for b in result.boxes:
@@ -128,12 +166,15 @@ def analyze(result, width, height, min_conf):
         if label not in LABELS_HE or conf < min_conf:
             continue
         x1, y1, x2, y2 = [float(v) for v in b.xyxy[0].tolist()]
-        where = direction((x1 + x2) / 2, width)
         close = is_close((x1, y1, x2, y2), height)
-        text = f"{LABELS_HE[label]} {where}" + (", קרוב" if close else "")
+        on_path = in_path(x1, x2, width)
+        boxes.append((int(x1), int(y1), int(x2), int(y2), f"{label} {conf:.2f}", close, on_path))
+        # רכבים מדווחים גם מהצד (הם זזים). כל השאר: רק אם בדרך.
+        if path_only and not on_path and label not in VEHICLES:
+            continue
+        text = instruction(label, LABELS_HE[label], x1, x2, width, close, on_path)
         prio = PRIORITY.get(label, DEFAULT_PRIORITY) - (0.5 if close else 0)
         out.append((label, text, prio))
-        boxes.append((int(x1), int(y1), int(x2), int(y2), f"{label} {conf:.2f}", close))
     return out, boxes
 
 
@@ -148,6 +189,9 @@ def main():
     ap.add_argument("--every", type=float, default=0.5, help="כל כמה שניות לזהות")
     ap.add_argument("--speak", action="store_true", help="להקריא בקול (pyttsx3)")
     ap.add_argument("--no-show", action="store_true", help="בלי חלון תצוגה")
+    ap.add_argument("--all", action="store_true", help="לדווח גם על מה שלא בנתיב ההליכה")
+    ap.add_argument("--blur", type=float, default=60,
+                    help="סף טשטוש: תמונה מתחתיו נזרקת. 0 = לא לסנן")
     args = ap.parse_args()
 
     from ultralytics import YOLO
@@ -168,11 +212,14 @@ def main():
         last_run = now
 
         h, w = img.shape[:2]
+        if is_blurry(img, args.blur):
+            print(f"{name}: מטושטשת, מדלג")
+            continue
         t0 = time.monotonic()
         detections, boxes = [], []
         for model in models:            # כמה מודלים על אותה תמונה, ומאחדים את התוצאות
             result = model(img, conf=args.conf, verbose=False)[0]
-            d, b = analyze(result, w, h, args.conf)
+            d, b = analyze(result, w, h, args.conf, path_only=not args.all)
             detections += d
             boxes += b
         ms = (time.monotonic() - t0) * 1000
@@ -180,8 +227,11 @@ def main():
         print(f"{name}: {len(detections)} עצמים, {ms:.0f}ms" + (f" -> {said}" if said else ""))
 
         if not args.no_show:
-            for x1, y1, x2, y2, text, close in boxes:
-                color = (0, 0, 255) if close else (0, 200, 255)
+            x_l, x_r = int(PATH_LEFT * w), int(PATH_RIGHT * w)
+            cv2.line(img, (x_l, 0), (x_l, h), (255, 255, 255), 1)    # גבולות נתיב ההליכה
+            cv2.line(img, (x_r, 0), (x_r, h), (255, 255, 255), 1)
+            for x1, y1, x2, y2, text, close, on_path in boxes:
+                color = (0, 0, 255) if close else (0, 200, 255) if on_path else (160, 160, 160)
                 cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
                 cv2.putText(img, text, (x1, max(15, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
             cv2.imshow("SmartCane vision", img)

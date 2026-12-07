@@ -31,7 +31,8 @@
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | כולם: איך החלקים מתחברים |
 | [`docs/interface.md`](docs/interface.md) | מי שכותב את האפליקציה או את הבקר: כל ההודעות |
-| [`docs/wiring.md`](docs/wiring.md) | צוות החשמל: פינים, חיווט ואזהרות |
+| [`docs/wiring.md`](docs/wiring.md) | צוות החשמל: פינים, חיווט, אזהרות ומיקום המצלמה |
+| [`docs/testing.md`](docs/testing.md) | **כולם: בדיקה שלב אחר שלב**, מהתקנת פייתון ועד המקל המלא |
 
 ## איך עובדים
 
