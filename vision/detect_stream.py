@@ -11,15 +11,24 @@
     python detect_stream.py --source ../tools/fake_cane/samples   # תיקיית תמונות
     python detect_stream.py --model models/best.pt --speak    # מודל שאימנו + הקראה בקול
     python detect_stream.py --world "stairs,hole,curb"        # + YOLO-World לדברים שהמודל הרגיל לא מכיר
+    python detect_stream.py --serve 0                         # בלי כתובת לאפליקציה
+
+מסירה לאפליקציה ISight (docs/interface.md סעיף 3): ההוראה האחרונה זמינה ב־
+    http://<המחשב>:8282/detect  ->  {"t":3,"say":"עצור. מדרגות יורדות לפניך","vibe":"stop"}
+t עולה בכל הוראה חדשה. vibe הוא שם מצב רטט מהטבלה ב־docs/architecture.md.
+הזיהוי לא פונה ללוח הממשק: האפליקציה מחליטה מה להגיד ומה להרטיט.
 
 מקשים בחלון: q ליציאה.
 """
 
 import argparse
+import json
 import pathlib
 import queue
+import socket
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
 
@@ -85,6 +94,64 @@ def instruction(label, name, x1, x2, width, close, on_path=True):
     return f"{name} לפניך, סטה {side}"
 
 
+def vibe_for(label, x1, x2, width, close, on_path=True):
+    """שם מצב הרטט שמתאים להוראה (docs/architecture.md). None = בלי רטט."""
+    if not on_path and label not in VEHICLES:
+        return None
+    if label in DROPS:
+        return "stop" if close else "slow"
+    if label in STAIRS_UP or label in VEHICLES:
+        return "slow"
+    if close:
+        return "stop"
+    return "veer_right" if (x1 + x2) / 2 < width / 2 else "veer_left"
+
+
+class DetectServer:
+    """כתובת קטנה שהאפליקציה פונה אליה: GET /detect -> ההוראה האחרונה."""
+
+    def __init__(self, port):
+        self.state = {"t": 0, "say": None, "vibe": None}
+        self.lock = threading.Lock()
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.split("?")[0] != "/detect":
+                    self.send_error(404, "Only /detect")
+                    return
+                with outer.lock:
+                    body = json.dumps(outer.state, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):   # בלי שורה על כל פנייה
+                pass
+
+        server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        print(f"📡 הזיהוי זמין לאפליקציה: http://{local_ip()}:{port}/detect")
+
+    def publish(self, say, vibe):
+        with self.lock:
+            self.state = {"t": self.state["t"] + 1, "say": say, "vibe": vibe}
+
+
+def local_ip():
+    """הכתובת של המחשב ברשת (בלי לשלוח כלום החוצה)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
 def is_blurry(img, threshold):
     """תמונה מטושטשת (המקל זז מהר): לא שווה לזהות בה."""
     if threshold <= 0:
@@ -117,9 +184,9 @@ class Announcer:
             engine.runAndWait()
 
     def consider(self, detections):
-        """detections: רשימה של (label, he_text, priority). אומר את החשוב ביותר שלא נאמר לאחרונה."""
+        """detections: רשימה של (label, he_text, priority, vibe). אומר את החשוב ביותר שלא נאמר לאחרונה."""
         now = time.monotonic()
-        for label, text, _ in sorted(detections, key=lambda d: d[2]):
+        for label, text, *_ in sorted(detections, key=lambda d: d[2]):
             if now - self.last.get(text, 0) < REPEAT_SECONDS:
                 continue
             self.last[text] = now
@@ -174,7 +241,7 @@ def analyze(result, width, height, min_conf, path_only=True):
             continue
         text = instruction(label, LABELS_HE[label], x1, x2, width, close, on_path)
         prio = PRIORITY.get(label, DEFAULT_PRIORITY) - (0.5 if close else 0)
-        out.append((label, text, prio))
+        out.append((label, text, prio, vibe_for(label, x1, x2, width, close, on_path)))
     return out, boxes
 
 
@@ -192,7 +259,10 @@ def main():
     ap.add_argument("--all", action="store_true", help="לדווח גם על מה שלא בנתיב ההליכה")
     ap.add_argument("--blur", type=float, default=60,
                     help="סף טשטוש: תמונה מתחתיו נזרקת. 0 = לא לסנן")
+    ap.add_argument("--serve", type=int, default=8282,
+                    help="פורט לכתובת /detect שהאפליקציה פונה אליה. 0 = בלי")
     args = ap.parse_args()
+    server = DetectServer(args.serve) if args.serve else None
 
     from ultralytics import YOLO
     models = [YOLO(args.model)]
@@ -204,27 +274,32 @@ def main():
     announcer = Announcer(speak=args.speak)
     is_folder = pathlib.Path(args.source).is_dir()
     last_run = 0.0
+    boxes = []          # המסגרות מהזיהוי האחרון: נשארות על המסך עד הזיהוי הבא
 
     for name, img in frames_from(args.source):
         now = time.monotonic()
-        if not is_folder and now - last_run < args.every:
-            continue        # מדלגים על תמונות, כדי לא לפגר אחרי הזרם
-        last_run = now
-
         h, w = img.shape[:2]
-        if is_blurry(img, args.blur):
-            print(f"{name}: מטושטשת, מדלג")
-            continue
-        t0 = time.monotonic()
-        detections, boxes = [], []
-        for model in models:            # כמה מודלים על אותה תמונה, ומאחדים את התוצאות
-            result = model(img, conf=args.conf, verbose=False)[0]
-            d, b = analyze(result, w, h, args.conf, path_only=not args.all)
-            detections += d
-            boxes += b
-        ms = (time.monotonic() - t0) * 1000
-        said = announcer.consider(detections)
-        print(f"{name}: {len(detections)} עצמים, {ms:.0f}ms" + (f" -> {said}" if said else ""))
+
+        # הזיהוי רץ רק כל --every שניות. התצוגה מתעדכנת בכל תמונה,
+        # כדי שהחלון ימשיך להגיב (אחרת Windows מסמן אותו "Not Responding").
+        if is_folder or now - last_run >= args.every:
+            last_run = now
+            if is_blurry(img, args.blur):
+                print(f"{name}: מטושטשת, מדלג")
+            else:
+                t0 = time.monotonic()
+                detections, boxes = [], []
+                for model in models:            # כמה מודלים על אותה תמונה, ומאחדים את התוצאות
+                    result = model(img, conf=args.conf, verbose=False)[0]
+                    d, b = analyze(result, w, h, args.conf, path_only=not args.all)
+                    detections += d
+                    boxes += b
+                ms = (time.monotonic() - t0) * 1000
+                said = announcer.consider(detections)
+                if said and server:
+                    vibe = next((d[3] for d in detections if d[1] == said), None)
+                    server.publish(said, vibe)
+                print(f"{name}: {len(detections)} עצמים, {ms:.0f}ms" + (f" -> {said}" if said else ""))
 
         if not args.no_show:
             x_l, x_r = int(PATH_LEFT * w), int(PATH_RIGHT * w)
@@ -237,7 +312,6 @@ def main():
             cv2.imshow("SmartCane vision", img)
             if cv2.waitKey(1500 if is_folder else 1) & 0xFF == ord("q"):
                 break
-
 
 if __name__ == "__main__":
     main()
