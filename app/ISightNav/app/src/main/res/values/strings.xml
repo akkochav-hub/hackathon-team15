@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">ISight</string>
+    <string name="search">חיפוש</string>
+    <string name="search_description">חיפוש. לחץ, ואמור לאן ללכת.</string>
+    <string name="stop_listening">עצור</string>
+    <string name="stop_listening_description">עצור. לחיצה מסיימת את ההקשבה.</string>
+    <string name="what_now">מה עכשיו?</string>
+    <string name="what_now_description">מה עכשיו? לחיצה חוזרת על ההנחיה. הכפתור שמתחת עוצר את הניווט.</string>
+    <string name="stop_navigation">עצור</string>
+    <string name="stop_navigation_description">עצור ניווט. לחיצה שואלת אם לסיים את הניווט ולחזור למסך הראשי.</string>
+
+    <!-- Help (during navigation), for a sighted person helping the user. -->
+    <string name="help">עזרה</string>
+    <string name="help_description">עזרה. פותח מסך לאדם רואה שעוזר לך: לאן אתה הולך, ומה לעשות עכשיו.</string>
+    <string name="help_title">עזרה לאדם עיוור</string>
+    <string name="help_intro">האדם שמחזיק את הטלפון עיוור, והאפליקציה מנווטת אותו בקול. כך אפשר לעזור לו:</string>
+    <string name="help_where">לאן הוא הולך</string>
+    <string name="help_now">מה צריך לעשות עכשיו</string>
+    <string name="help_done">מה הוא כבר עשה</string>
+    <string name="help_route">כל המסלול</string>
+    <string name="help_progress">עבר %1$s מתוך %2$s · שלב %3$d מתוך %4$d</string>
+    <string name="help_legend">נקודה כחולה: הוא כאן. נקודה אדומה: היעד. אפור: כבר עבר. כתום מקווקו: אוטובוס. צפון למעלה.</string>
+    <string name="help_by_bus">באוטובוס</string>
+    <string name="help_on_foot">ברגל</string>
+    <string name="help_destination_unknown">היעד</string>
+    <string name="help_open_maps">פתח את המסלול בגוגל מפות</string>
+    <string name="help_back">חזרה לניווט</string>
+    <string name="help_no_maps">גוגל מפות לא מותקן בטלפון.</string>
+</resources>

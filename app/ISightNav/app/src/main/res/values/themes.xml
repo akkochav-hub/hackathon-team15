@@ -1,0 +1,20 @@
+<resources>
+    <!-- Always dark: navy background like the logo, strong contrast for low vision. -->
+    <style name="Theme.ISightNav" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/navy</item>
+        <item name="android:statusBarColor">@color/navy</item>
+        <item name="android:navigationBarColor">@color/navy</item>
+        <item name="colorPrimary">@color/cyan</item>
+    </style>
+
+    <!-- Section titles on the help screen. -->
+    <style name="HelpLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">20dp</item>
+        <item name="android:layout_marginBottom">4dp</item>
+        <item name="android:textColor">#FF0A7F99</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>

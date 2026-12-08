@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- From the ISight logo. -->
+    <color name="navy">#FF0C142B</color>
+    <color name="cyan">#FF0BB3D6</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="grey">#FFB8C2D6</color>
+    <color name="red">#FFD93A44</color>
+    <!-- Help button and help screen. -->
+    <color name="yellow">#FFFFC83D</color>
+    <color name="light_yellow">#FFFFF4CC</color>
+    <color name="muted">#FF5B6478</color>
+</resources>

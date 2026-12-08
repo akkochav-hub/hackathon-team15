@@ -1,0 +1,15 @@
+*.iml
+.gradle
+/local.properties
+.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+# Signing keys for the .aab: never in Git.
+*.jks
+*.keystore
+keystore.properties
+/app/release

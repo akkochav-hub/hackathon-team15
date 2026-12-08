@@ -1,0 +1,3 @@
+# Copy the MAPS_API_KEY line into local.properties (same folder). Android Studio creates
+# local.properties itself (with sdk.dir); just add this line. local.properties never goes to Git.
+MAPS_API_KEY=PASTE_YOUR_ANDROID_KEY_HERE

@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One screen, one big button in the middle. The text under it is for a sighted helper:
+     a blind user hears everything, so it is hidden from TalkBack. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/main"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/navy"
+    android:gravity="center_horizontal"
+    android:layoutDirection="rtl"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <!-- Logo in the middle; during navigation, a help button in the top right corner
+         (right on purpose, not "end": the layout is RTL). -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp">
+
+        <ImageView
+            android:layout_width="112dp"
+            android:layout_height="112dp"
+            android:layout_gravity="center_horizontal"
+            android:importantForAccessibility="no"
+            android:src="@drawable/logo" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/helpButton"
+            android:layout_width="wrap_content"
+            android:layout_height="72dp"
+            android:layout_gravity="top|right"
+            android:contentDescription="@string/help_description"
+            android:minWidth="112dp"
+            android:text="@string/help"
+            android:textAllCaps="false"
+            android:textColor="@color/navy"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:backgroundTint="@color/yellow"
+            app:cornerRadius="36dp" />
+    </FrameLayout>
+
+    <!-- The big button. During navigation the area is split in two: "מה עכשיו?" on top,
+         a stop button (with a spoken yes/no confirmation) below. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="24dp"
+        android:layout_marginBottom="24dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/bigButton"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:contentDescription="@string/search_description"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:text="@string/search"
+        android:textAllCaps="false"
+        android:textColor="@color/navy"
+        android:textSize="56sp"
+        android:textStyle="bold"
+        app:backgroundTint="@color/cyan"
+        app:cornerRadius="40dp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/stopButton"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="16dp"
+        android:layout_weight="1"
+        android:contentDescription="@string/stop_navigation_description"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:text="@string/stop_navigation"
+        android:textAllCaps="false"
+        android:textColor="@color/white"
+        android:textSize="56sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:backgroundTint="@color/red"
+        app:cornerRadius="40dp" />
+    </LinearLayout>
+
+    <!-- What the microphone hears, live, while the user speaks. -->
+    <TextView
+        android:id="@+id/heardText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:importantForAccessibility="no"
+        android:minLines="2"
+        android:textColor="@color/cyan"
+        android:textSize="26sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/statusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:importantForAccessibility="no"
+        android:minLines="2"
+        android:textColor="@color/white"
+        android:textSize="22sp" />
+
+    <TextView
+        android:id="@+id/helperText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:importantForAccessibility="no"
+        android:textColor="@color/grey"
+        android:textIsSelectable="true"
+        android:textSize="14sp" />
+</LinearLayout>
