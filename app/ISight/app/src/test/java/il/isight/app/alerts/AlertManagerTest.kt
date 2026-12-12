@@ -1,6 +1,7 @@
 package il.isight.app.alerts
 
 import il.isight.app.alerts.AlertManager.Companion.SAY_CLEAR
+import il.isight.app.alerts.AlertManager.Companion.SAY_FALL
 import il.isight.app.alerts.AlertManager.Companion.SAY_SLOW
 import il.isight.app.alerts.AlertManager.Companion.SAY_SOS
 import il.isight.app.alerts.AlertManager.Companion.SAY_STOP
@@ -17,7 +18,9 @@ import org.junit.Test
 class AlertManagerTest {
 
     private val m = AlertManager()
-    private fun cane(cm: Int?, button: String? = null, now: Long) = m.onCane(CaneReading(cm, null, button), now)
+    /** cm = null means no valid measurement (valid = false). */
+    private fun cane(cm: Int?, button: Boolean = false, sos: Boolean = false, fall: Boolean = false, now: Long) =
+        m.onCane(CaneReading(cm != null, cm?.toFloat(), button, sos, fall), now)
 
     @Test
     fun distanceToState() {
@@ -89,7 +92,7 @@ class AlertManagerTest {
     @Test
     fun sosIsShownAndSaid() {
         cane(50, now = 0)
-        val d = cane(50, button = "sos", now = 200)
+        val d = cane(50, sos = true, now = 200)
         assertTrue(d.sos)
         assertEquals(SAY_SOS, d.say)
         assertEquals(STOP_VIBE, d.vibration)
@@ -97,8 +100,53 @@ class AlertManagerTest {
 
     @Test
     fun shortPressRepeatsCurrentMessage() {
-        assertEquals(SAY_CLEAR, cane(null, button = "short", now = 0).say)
+        assertEquals(SAY_CLEAR, cane(null, button = true, now = 0).say)
         cane(70, now = 200)
-        assertEquals(SAY_STOP, cane(70, button = "short", now = 400).say)
+        assertEquals(SAY_STOP, cane(70, button = true, now = 400).say)
+    }
+
+    @Test
+    fun invalidMeasurementIsQuietAndStill() {
+        cane(50, now = 0)
+        val d = m.onCane(CaneReading(false, 50f, false, false, false), now = 200)
+        assertEquals(0, d.vibration)
+        assertNull(d.say)
+    }
+
+    @Test
+    fun heldButtonRepeatsOnlyOnce() {
+        cane(70, now = 0)
+        assertEquals(SAY_STOP, cane(70, button = true, now = 5000).say)
+        assertNull(cane(70, button = true, now = 5100).say)
+        cane(70, now = 5200)
+        assertEquals(SAY_STOP, cane(70, button = true, now = 5300).say)
+    }
+
+    @Test
+    fun sosStaysOnSaidOnce() {
+        assertTrue(cane(null, sos = true, now = 0).sos)
+        val still = cane(null, sos = true, now = 100)
+        assertFalse(still.sos)
+        assertNull(still.say)
+        cane(null, now = 200)
+        assertTrue(cane(null, sos = true, now = 5000).sos)
+    }
+
+    @Test
+    fun fallIsShownAndSaid() {
+        cane(50, now = 0)
+        val d = cane(50, fall = true, now = 200)
+        assertTrue(d.fall)
+        assertEquals(SAY_FALL, d.say)
+        assertEquals(STOP_VIBE, d.vibration)
+        assertFalse(cane(50, fall = true, now = 300).fall)
+    }
+
+    @Test
+    fun sosWinsOverFallAtTheSameTime() {
+        val d = cane(null, sos = true, fall = true, now = 0)
+        assertEquals(SAY_SOS, d.say)
+        assertTrue(d.sos)
+        assertTrue(d.fall)
     }
 }

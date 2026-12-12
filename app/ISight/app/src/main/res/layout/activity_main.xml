@@ -39,7 +39,7 @@
                 android:layout_weight="1"
                 android:autofillHints="url"
                 android:inputType="textUri"
-                android:text="http://192.168.4.2"
+                android:text="http://192.168.157.153"
                 android:textDirection="ltr" />
 
             <Button
@@ -63,7 +63,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="קדמי: –"
+            android:text="מרחק: –"
             android:textSize="32sp"
             android:textStyle="bold" />
 
@@ -71,7 +71,7 @@
             android:id="@+id/upText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="עליון: –"
+            android:text="מצוקה: –   נפילה: –"
             android:textSize="20sp" />
 
         <TextView

@@ -11,14 +11,16 @@ enum class Source { CANE, VISION, NAV }
 
 /** What the app should do now. */
 data class Decision(
-    /** Vibration byte for the next /cane request. */
+    /** Vibration byte for the next /sync request. */
     val vibration: Int,
     /** Text to say now, or null = stay quiet. */
     val say: String? = null,
     /** true = cut off whatever is being said; false = say it after. */
     val interrupt: Boolean = true,
-    /** true = the SOS button was pressed now. */
+    /** true = SOS became active now. */
     val sos: Boolean = false,
+    /** true = a fall was detected now. */
+    val fall: Boolean = false,
 )
 
 /**
@@ -38,19 +40,32 @@ class AlertManager {
     private var lastTopText: String? = null
     private var lastSpokenRank = Int.MAX_VALUE
     private val lastSaidAt = mutableMapOf<String, Long>()
+    private var lastButton = false
+    private var lastSos = false
+    private var lastFall = false
 
     /** Call on every reading from the board. */
     fun onCane(reading: CaneReading, now: Long): Decision {
-        obstacle = nextObstacle(obstacle, reading.frontCm)
+        obstacle = nextObstacle(obstacle, if (reading.valid) reading.distanceCm else null)
         when (obstacle) {
             Obstacle.CLEAR -> alerts.remove(Source.CANE)
             Obstacle.SLOW -> alerts[Source.CANE] = Alert(Level.OBSTACLE, SLOW_VIBE, SAY_SLOW, now + CANE_TTL_MS)
             Obstacle.STOP -> alerts[Source.CANE] = Alert(Level.OBSTACLE, STOP_VIBE, SAY_STOP, now + CANE_TTL_MS)
         }
         val decision = decide(now)
-        return when (reading.button) {
-            "sos" -> speak(decision, SAY_SOS, interrupt = true, rank = 0, now = now).copy(sos = true)
-            "short" -> speak(decision, lastTopText ?: SAY_CLEAR, interrupt = true, rank = 0, now = now)
+
+        // React only when a flag changes from false to true (works if the board reports a state or a press).
+        val sosNow = reading.sos && !lastSos
+        val fallNow = reading.fall && !lastFall
+        val buttonNow = reading.buttonPressed && !lastButton
+        lastSos = reading.sos
+        lastFall = reading.fall
+        lastButton = reading.buttonPressed
+
+        return when {
+            sosNow -> speak(decision, SAY_SOS, interrupt = true, rank = 0, now = now).copy(sos = true, fall = fallNow)
+            fallNow -> speak(decision, SAY_FALL, interrupt = true, rank = 0, now = now).copy(fall = true)
+            buttonNow -> speak(decision, lastTopText ?: SAY_CLEAR, interrupt = true, rank = 0, now = now)
             else -> decision
         }
     }
@@ -99,8 +114,9 @@ class AlertManager {
         const val SAY_SLOW = "האט"
         const val SAY_CLEAR = "הכול בסדר"
         const val SAY_SOS = "לחצן מצוקה נלחץ"
+        const val SAY_FALL = "זוהתה נפילה"
 
-        private fun nextObstacle(current: Obstacle, cm: Int?): Obstacle {
+        private fun nextObstacle(current: Obstacle, cm: Float?): Obstacle {
             if (cm == null) return Obstacle.CLEAR
             val stopLimit = if (current == Obstacle.STOP) STOP_CM + HYSTERESIS_CM else STOP_CM
             if (cm < stopLimit) return Obstacle.STOP

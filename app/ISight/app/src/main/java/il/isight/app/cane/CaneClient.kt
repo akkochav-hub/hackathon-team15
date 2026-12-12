@@ -9,21 +9,34 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** One answer from the interface board. null distance = no obstacle in range. */
+/**
+ * One answer from the interface board, as in docs/interface.md (version 3.2):
+ * {"valid":true,"distance_cm":120.5,"button_pressed":false,"sos_state":false,"fall_state":false}
+ */
 data class CaneReading(
-    val frontCm: Int?,
-    val upCm: Int?,
-    /** null, "short", "long" or "sos". A press is reported once, then the board clears it. */
-    val button: String?,
+    /** false = the distance sensor gave no measurement this time. */
+    val valid: Boolean,
+    /** Distance to the obstacle in cm, or null when there is no valid measurement. */
+    val distanceCm: Float?,
+    /**
+     * The button. Not yet known if this is "held now" or "pressed since the last request".
+     * AlertManager reacts only to a change from false to true, so both work.
+     */
+    val buttonPressed: Boolean,
+    /** SOS is active. */
+    val sos: Boolean,
+    /** A fall was detected. */
+    val fall: Boolean,
 )
 
 /**
- * Talks to the interface board, as in docs/interface.md section 1:
- * about 5 times a second, GET <baseUrl>/cane?v=<vibration byte>,
- * and the board answers {"front_cm":120,"up_cm":null,"button":null}.
+ * Talks to the interface board (ESP32-C3), as in docs/interface.md section 1:
+ * about 10 times a second, GET <baseUrl>/sync?motor_state=<vibration byte>,
+ * and the board answers with distance, button, SOS and fall.
+ * If the app stops calling, the board vibrates 3 times and goes to its backup mode.
  *
+ * Self-contained (depends only on VibeByte), so it can be copied to another app as is.
  * Runs on its own background thread. The listener is always called on the main (screen) thread.
- * If the app stops calling, the board turns the motors off by itself after 2 seconds.
  */
 class CaneClient(private val listener: Listener) {
 
@@ -32,9 +45,12 @@ class CaneClient(private val listener: Listener) {
         fun onError(message: String)
     }
 
-    /** The board address. Real board: http://192.168.4.2. Fake board on a laptop: http://<laptop IP>:8080 */
+    /** The board address, e.g. http://192.168.157.153. An address without http:// gets it added. */
     @Volatile
     var baseUrl: String = DEFAULT_URL
+        set(value) {
+            field = normalize(value)
+        }
 
     /** The vibration byte sent with every request. Change it any time; it goes out with the next request. */
     @Volatile
@@ -89,10 +105,11 @@ class CaneClient(private val listener: Listener) {
     }
 
     private fun request(): CaneReading {
-        val url = URL("${baseUrl.trimEnd('/')}/cane?v=$vibration")
+        val url = URL("${baseUrl.trimEnd('/')}/sync?motor_state=$vibration")
         val connection = url.openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
+        connection.useCaches = false
         try {
             val code = connection.responseCode
             if (code != 200) throw IOException("HTTP $code")
@@ -104,20 +121,33 @@ class CaneClient(private val listener: Listener) {
     }
 
     companion object {
-        const val DEFAULT_URL = "http://192.168.4.2"
-        const val PERIOD_MS = 200L
-        const val TIMEOUT_MS = 800
+        /** The board address in the electrical team's tester (tools/board_tester/phone_sim.py). Not checked on the demo network. */
+        const val DEFAULT_URL = "http://192.168.157.153"
+        /** About 10 requests a second, as in the board tester. */
+        const val PERIOD_MS = 100L
+        const val TIMEOUT_MS = 500
+
+        fun normalize(address: String): String {
+            val trimmed = address.trim()
+            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "http://$trimmed"
+        }
 
         fun parse(body: String): CaneReading {
             val json = JSONObject(body)
+            val distance = if (json.has("distance_cm") && !json.isNull("distance_cm")) {
+                json.getDouble("distance_cm").toFloat()
+            } else {
+                null
+            }
+            // A negative distance (the tester shows -1 as TIMEOUT) is not a measurement.
+            val valid = json.optBoolean("valid", false) && distance != null && distance >= 0f
             return CaneReading(
-                frontCm = json.intOrNull("front_cm"),
-                upCm = json.intOrNull("up_cm"),
-                button = if (json.has("button") && !json.isNull("button")) json.getString("button") else null,
+                valid = valid,
+                distanceCm = if (valid) distance else null,
+                buttonPressed = json.optBoolean("button_pressed", false),
+                sos = json.optBoolean("sos_state", false),
+                fall = json.optBoolean("fall_state", false),
             )
         }
-
-        private fun JSONObject.intOrNull(key: String): Int? =
-            if (has(key) && !isNull(key)) getInt(key) else null
     }
 }
